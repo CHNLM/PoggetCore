@@ -65,11 +65,13 @@ namespace PoggetCore {
         proxy[L"TagStyle"] = model.TagStyle;
         proxy[L"ListDetailType"] = model.ListDetailType;
         proxy[L"fontFamily"] = model.fontFamily;
+        proxy[L"tagFontFamily"] = model.tagFontFamily;
         proxy[L"DisableLayoutAnimations"] = model.DisableLayoutAnimations;
         proxy[L"IsLocked"] = model.IsLocked;
         proxy[L"IsPositionLocked"] = model.IsPositionLocked;
         proxy[L"IsEmbeddedLayer"] = model.IsEmbeddedLayer;
         proxy[L"IsUpwardExpand"] = model.IsUpwardExpand;
+        proxy[L"CollapseDirection"] = model.CollapseDirection;
         proxy[L"TransparentFrameMode"] = model.TransparentFrameMode;
         proxy[L"AutoHideTitleBar"] = model.AutoHideTitleBar;
         proxy[L"QuickExpandCollapse"] = model.QuickExpandCollapse;
@@ -79,10 +81,14 @@ namespace PoggetCore {
         proxy[L"FolderOpenMode"] = model.FolderOpenMode;
         proxy[L"SwipeUpSearchEnabled"] = model.SwipeUpSearchEnabled;
         proxy[L"bgAlpha"] = model.backgroundAlpha;
+        model.colorStyle.Save(proxy);
         proxy[L"titleAlpha"] = model.titleAlpha;
+        proxy[L"tagAlpha"] = model.tagAlpha;
+        proxy[L"tagTextAlpha"] = model.tagTextAlpha;
         proxy[L"CompatibleLayer"] = model.CompatibleLayer;
         proxy[L"DwmCornerPreference"] = model.DwmCornerPreference;
         proxy[L"EnableStaticMaterialLayerForD3D11"] = model.EnableStaticMaterialLayerForD3D11;
+        proxy[L"WallpaperRefractionEnabled"] = model.WallpaperRefractionEnabled;
         proxy[L"EnableDynamicMaterialLayerForD3D11"] = model.EnableDynamicMaterialLayerForD3D11;
         proxy[L"cornerRad"] = model.cornerRad;
         proxy[L"shadowBlur"] = model.shadowBlur;
@@ -130,11 +136,15 @@ namespace PoggetCore {
         outModel.TagStyle = proxy[L"TagStyle"].get<int>(0);
         outModel.ListDetailType = proxy[L"ListDetailType"].get<int>(0);
         outModel.fontFamily = proxy[L"fontFamily"].get<std::wstring>(L"Segoe UI");
+        outModel.tagFontFamily = proxy[L"tagFontFamily"].get<std::wstring>(L"Segoe UI");
         outModel.DisableLayoutAnimations = proxy[L"DisableLayoutAnimations"].get<bool>(false);
         outModel.IsLocked = proxy[L"IsLocked"].get<bool>(false);
         outModel.IsPositionLocked = proxy[L"IsPositionLocked"].get<bool>(outModel.IsLocked);
         outModel.IsEmbeddedLayer = proxy[L"IsEmbeddedLayer"].get<bool>(false);
         outModel.IsUpwardExpand = proxy[L"IsUpwardExpand"].get<bool>(false);
+        outModel.CollapseDirection = proxy[L"CollapseDirection"].get<int>(0);
+        if (outModel.CollapseDirection < 0 || outModel.CollapseDirection > 2)
+            outModel.CollapseDirection = 0;
         outModel.TransparentFrameMode = proxy[L"TransparentFrameMode"].get<int>(0);
         outModel.AutoHideTitleBar = proxy[L"AutoHideTitleBar"].get<int>(0);
         outModel.QuickExpandCollapse = proxy[L"QuickExpandCollapse"].get<int>(1);
@@ -144,10 +154,15 @@ namespace PoggetCore {
         outModel.FolderOpenMode = proxy[L"FolderOpenMode"].get<int>(0);
         outModel.SwipeUpSearchEnabled = proxy[L"SwipeUpSearchEnabled"].get<bool>(true);
         outModel.backgroundAlpha = static_cast<float>(proxy[L"bgAlpha"].get<double>(1.0));
+        outModel.colorStyle = ContainerColorStyle::Load(proxy,
+            outModel.colorStyle.background, outModel.colorStyle.border);
         outModel.titleAlpha = static_cast<float>(proxy[L"titleAlpha"].get<double>(1.0));
+        outModel.tagAlpha = static_cast<float>(proxy[L"tagAlpha"].get<double>(1.0));
+        outModel.tagTextAlpha = static_cast<float>(proxy[L"tagTextAlpha"].get<double>(1.0));
         outModel.CompatibleLayer = proxy[L"CompatibleLayer"].get<int>(0);
         outModel.DwmCornerPreference = proxy[L"DwmCornerPreference"].get<int>(0);
         outModel.EnableStaticMaterialLayerForD3D11 = proxy[L"EnableStaticMaterialLayerForD3D11"].get<bool>(false);
+        outModel.WallpaperRefractionEnabled = proxy[L"WallpaperRefractionEnabled"].get<bool>(true);
         outModel.EnableDynamicMaterialLayerForD3D11 = proxy[L"EnableDynamicMaterialLayerForD3D11"].get<bool>(false);
         outModel.cornerRad = static_cast<float>(proxy[L"cornerRad"].get<double>(16.0));
         outModel.shadowBlur = static_cast<float>(proxy[L"shadowBlur"].get<double>(16.0));

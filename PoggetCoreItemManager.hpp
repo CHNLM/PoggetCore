@@ -42,6 +42,7 @@ namespace PoggetCore {
         bool RemoveItemByPath(const std::wstring& path);
         void ClearItems();
         void ClearReplicas();
+        void RelocatePaths(const std::function<bool(std::wstring&)>& relocate);
 
         std::vector<PoggetFileItem> GetItems() const;
         size_t GetItemCount() const;

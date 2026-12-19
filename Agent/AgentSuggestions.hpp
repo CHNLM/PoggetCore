@@ -1,0 +1,28 @@
+#pragma once
+#include <array>
+
+namespace PoggetCore::Agent {
+struct Suggestion { const wchar_t *titleZh,*titleEn,*promptZh,*promptEn; int folder=0; };
+inline constexpr std::array<Suggestion,20> Suggestions{{
+    {L"桌面文档分类",L"Group documents",L"帮我把桌面文档按文件类型映射到合适的收纳盒。先检查现有收纳盒，优先复用。仅创建映射，不移动、重命名或删除原文件。",L"Inspect my desktop and containers, then group documents by file type using file mappings. Reuse suitable containers. Never move, rename or delete originals.",1},
+    {L"归拢下载文件",L"Group downloads",L"帮我把下载文件夹里的文档、图片和压缩包分别映射到收纳盒。先检查文件和收纳盒，避免重复映射，不移动或删除原文件。",L"Inspect Downloads and existing containers, then map documents, images and archives into suitable containers. Avoid duplicates. Never move or delete originals.",2},
+    {L"常用应用入口",L"App shortcuts",L"帮我把桌面现有的应用快捷方式映射到一个常用应用收纳盒，先复用合适的收纳盒，不移动或删除原快捷方式。",L"Map existing desktop application shortcuts into a suitable apps container. Inspect and reuse containers first. Keep every original shortcut.",1},
+    {L"集中查看图片",L"Collect pictures",L"检查桌面图片，帮我建立便于浏览的图片映射收纳盒。只添加映射，不修改图片，不移动或删除原文件。",L"Inspect desktop pictures and create a convenient picture container using mappings only. Do not edit, move or delete any original image.",1},
+    {L"工作资料入口",L"Work references",L"我想把经常使用的工作资料集中映射到一个收纳盒。先看看现有收纳盒，并询问我需要映射的文件夹。只创建映射，不移动或删除原文件。",L"Help me collect frequently used work references in one container. Inspect existing containers and ask which folder I want. Use mappings only and preserve originals."},
+    {L"学习资料分类",L"Study materials",L"帮我规划学习资料的映射分类。先查看已有收纳盒，询问资料所在文件夹，再按文件类型创建或复用收纳盒，仅映射，不移动或删除原文件。",L"Help organize study materials. Inspect containers, ask for the source folder, then group by file type using mappings only. Preserve original files."},
+    {L"检查文件分布",L"Review my files",L"只读查看现有收纳盒及其文件，告诉我文件主要分布在哪里，有哪些可以改进的分类建议。先不要修改任何内容。",L"Read existing containers and their files. Explain their distribution and suggest useful categories. Do not make any changes."},
+    {L"看看收纳盒布局",L"Review my layout",L"检查当前显示器和收纳盒布局，找出重叠、过大或不便使用的位置，给我具体建议。先不要改动布局或文件。",L"Inspect monitors and container geometry. Point out overlaps or awkward sizes and suggest practical improvements. Do not change layout or files."},
+    {L"收纳盒排列整齐",L"Align containers",L"检查显示器和现有收纳盒，把可调整的收纳盒整齐摆放在桌面底层，保留适当间距，避免重叠和遮挡常用区域。不更改文件和映射。",L"Inspect monitors and containers, then align editable containers on the desktop layer with useful spacing. Avoid overlaps and busy areas. Preserve files and mappings."},
+    {L"文档用列表查看",L"List documents",L"检查现有收纳盒，把以文档为主的收纳盒切换为列表视图并按名称排序，方便查找。不移动或删除文件。",L"Inspect containers and use a name-sorted list view for document-heavy containers. Do not move or delete files."},
+    {L"图片用网格查看",L"Picture grid",L"检查现有收纳盒，为以图片为主的收纳盒设置合适的网格视图、图标大小和间距。不移动或删除文件。",L"Inspect picture-heavy containers and choose practical grid, icon size and spacing settings. Keep all files in place."},
+    {L"柔和配色",L"Softer colors",L"先检查现有收纳盒，为它们设置协调、易辨认的标签颜色，不改变文件、映射或全局个性化预设。如果需要指定对象，先询问我。",L"Inspect containers and give their tags coordinated, readable colors. Preserve files, mappings and global presets. Ask me to choose a target if needed."},
+    {L"按壁纸优化排版",L"Match wallpaper",L"帮我按当前壁纸优化收纳盒排版和配色。若当前模型支持图片理解，使用壁纸工具并先检查显示器与收纳盒；若不支持，先向我说明并根据现有布局提出建议。不移动或删除文件，不改全局预设。",L"Help arrange containers and colors around my wallpaper. If this model supports images, use the wallpaper tool and inspect monitors and containers first. Otherwise explain and advise from the current layout. Preserve files and global presets."},
+    {L"设计个性化预设",L"Personalize a box",L"我想为一个收纳盒设计更清晰的标题栏和配色。先查看收纳盒并让我选择对象，读取实际个性化源文件后创建独立的依赖预设，只应用到这个收纳盒，保留其他自定义和文件。",L"Help design a clearer container header and colors. Inspect containers, ask me to choose one, read its actual preset, then create a separate dependency preset for that container only. Preserve other customizations and files."},
+    {L"简化收纳盒标题栏",L"Clearer headers",L"我想让某个收纳盒的标题栏更简洁，保留视图切换和折叠功能。请先检查收纳盒并询问目标，再读取个性化源文件，为它创建专用依赖预设，不改共享基础预设。",L"Help simplify one container header while retaining view switching and collapse. Inspect and ask for the target, read its source, and create a separate dependency preset without editing the shared base."},
+    {L"查看已有 Flow",L"Review Flows",L"只读列出已有 Flow，简要说明每个 Flow 的用途、是否启用及信任状态。不要修改、启用或运行任何 Flow。",L"List existing Flows and explain their purpose, enabled and trust status. Do not edit, enable or run any Flow."},
+    {L"自动映射新文档",L"Map new documents",L"帮我创建一个监听文档文件夹、将新文件映射到指定收纳盒的 Flow。先询问来源文件夹和目标收纳盒，读取实际模块契约，只做文件映射，不移动、删除或执行外部命令。保存为停用状态，供我检查后信任。",L"Create a Flow that maps newly added documents into a chosen container. Ask for the source folder and destination, inspect native modules, use mapping only, and save disabled for my review and trust. No moves, deletes or external commands."},
+    {L"下载文件映射 Flow",L"Downloads Flow",L"帮我创建一个把下载文件夹新增文件映射到指定收纳盒的 Flow。先让我选择目标收纳盒，读取模块契约，原文件保留。保存为停用状态，不自动信任或运行，不使用外部命令。",L"Create a Flow to map new Downloads files into a container I choose. Inspect native modules, preserve originals and save disabled for review. Do not trust, run or use external commands.",2},
+    {L"检查 Flow 逻辑",L"Check Flow logic",L"帮我检查一个已有 Flow 的逻辑和数据流。先列出 Flow 让我选择，再读取实际定义，解释潜在问题。只读分析，不修改、不启用、不运行。",L"Help review an existing Flow. List Flows, ask me to select one, read its actual definition and explain potential logic and data-flow issues. Read-only; no editing, enabling or running."},
+    {L"每日整理提醒",L"Daily reminder",L"帮我创建一个每日整理桌面的提醒 Flow。先询问提醒时间，读取实际模块契约，只显示提醒，不更改文件、不执行外部命令。保存为停用状态，让我检查后手动信任。",L"Create a daily desktop-organizing reminder Flow. Ask for the time, inspect native modules and only show a reminder. Preserve files and use no external commands. Save disabled for review and manual trust."}
+}};
+}

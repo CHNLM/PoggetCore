@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <PoggetMcpReadmeSource>$(MSBuildThisFileDirectory)README.md</PoggetMcpReadmeSource>
+  </PropertyGroup>
+  <Target Name="CopyPoggetMcpReadme" AfterTargets="Build"
+          Condition="'$(Configuration)'=='MCP'"
+          Inputs="$(PoggetMcpReadmeSource)" Outputs="$(OutDir)MCP-README.md">
+    <MakeDir Directories="$(OutDir)" />
+    <Copy SourceFiles="$(PoggetMcpReadmeSource)" DestinationFiles="$(OutDir)MCP-README.md" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

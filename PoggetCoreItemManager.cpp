@@ -1,5 +1,6 @@
 #include "../framework.h"
 #include "PoggetCoreItemManager.hpp"
+#include "Storage/ContainerFolderProfiles.hpp"
 #include <filesystem>
 #include <algorithm>
 
@@ -91,6 +92,15 @@ namespace PoggetCore {
         return m_items;
     }
 
+    void PoggetCoreItemManager::RelocatePaths(const std::function<bool(std::wstring&)>& relocate) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (auto& item : m_items) {
+            if (relocate(item.path) && (item.alias.empty() || item.alias == L"vui!NULL"))
+                item.cachedName = std::filesystem::path(item.path).filename().wstring();
+            relocate(item.originalPath);
+        }
+    }
+
     size_t PoggetCoreItemManager::GetItemCount() const {
         std::lock_guard<std::mutex> lock(m_mutex);
         return m_items.size();
@@ -113,6 +123,7 @@ namespace PoggetCore {
         std::vector<PoggetFileItem> updatedItems;
         int nextId = 1;
         for (const auto& entry : std::filesystem::directory_iterator(folderPath, ec)) {
+            if (ContainerFolderProfiles::IsMetadata(entry.path())) continue;
             PoggetFileItem item;
             item.id = nextId++;
             item.path = entry.path().wstring();

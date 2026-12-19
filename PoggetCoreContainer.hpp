@@ -8,6 +8,7 @@
 #include <memory>
 #include "PoggetCoreItemManager.hpp"
 #include "PoggetHistoryFileSystem.hpp"
+#include "PoggetContainerAppearance.hpp"
 
 namespace PoggetCore {
 
@@ -79,9 +80,11 @@ namespace PoggetCore {
         int TextRenderMode = 0;
         int FileNameColorMode = 0;
         int TitleType = 0;
+        float MatteIntensity = 1.0f;
         int TagStyle = 0;
         int ListDetailType = 0;
         std::wstring fontFamily = L"Segoe UI";
+        std::wstring tagFontFamily = L"Segoe UI";
         float textSize = 10.0f;
         int TextOmitOffset = 0;
         bool AllowTextWrapOverflow = false;
@@ -94,6 +97,7 @@ namespace PoggetCore {
         bool IsPositionLocked = false;
         bool IsEmbeddedLayer = false;
         bool IsUpwardExpand = false;
+        int CollapseDirection = 0; // 0: automatic, 1: always upward, 2: always downward.
         int TransparentFrameMode = 0;
         int AutoHideTitleBar = 0;
         int QuickExpandCollapse = 1;
@@ -104,16 +108,23 @@ namespace PoggetCore {
         bool SwipeUpSearchEnabled = true;
         bool IsSectionCollapsed = false;
         float backgroundAlpha = 1.0f;
+        ContainerColorStyle colorStyle;
         float titleAlpha = 1.0f;
+        float tagAlpha = 1.0f;
+        float tagTextAlpha = 1.0f;
         int CompatibleLayer = 0;
         int DwmCornerPreference = 0;
         bool EnableStaticMaterialLayerForD3D11 = false;
+        bool WallpaperRefractionEnabled = true;
         bool EnableDynamicMaterialLayerForD3D11 = false;
         float cornerRad = 16.0f;
         float shadowBlur = 16.0f;
         float shadowAlpha = 0.2f;
         float shadowOffsetX = 0.0f;
         float shadowOffsetY = 4.0f;
+        int DcompShadow = 2;
+        int DcompBlur = 2;
+        bool AdjustSaturation = true;
 
         // 搜索与文件夹内联视图逻辑状态
 		// Search and inline folder view logic state

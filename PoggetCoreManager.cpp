@@ -19,19 +19,36 @@ namespace PoggetCore {
         const std::function<bool(void*, const std::wstring&)>& isSectionCollapsedInSearch,
         const std::vector<CoreSectionLayoutInput>* sectionInputs,
         const CoreLayoutAnchor* layoutAnchor,
-        CoreLayoutResult* outResult
+        CoreLayoutResult* outResult,
+        std::vector<CoreDateHeaderLayoutData>* outDateHeaders
     ) {
         CoreLayoutResult layoutResult;
+        outHeaders.clear();
         if (outResult) *outResult = layoutResult;
+        std::vector<CoreDateHeaderLayoutData> dateHeaders;
+        if (outDateHeaders) outDateHeaders->clear();
+        constexpr int dateHeaderHeight = 28;
+        constexpr int dateHeaderStep = 36;
 
         CoreContainerConfig mainData = getConfig(containerWin);
+        // A layout pass reads a stable UI-thread configuration snapshot. Keep
+        // one copy per owner instead of rescanning ContainerMap and copying
+        // its title/search strings in every comparator and per-icon pass.
+        std::map<void*, CoreContainerConfig> ownerConfigs;
+        auto configFor = [&](void* owner) -> const CoreContainerConfig& {
+            if (owner == containerWin) return mainData;
+            auto found = ownerConfigs.find(owner);
+            if (found == ownerConfigs.end())
+                found = ownerConfigs.emplace(owner, getConfig(owner)).first;
+            return found->second;
+        };
         bool needsSort = false;
         bool isIntegrated = mainData.IsIntegrated || isSearchManager;
         auto showTextPreviewFor = [&](void* targetWin) {
             if (mainData.IsIntegrated && !isSearchManager && !isInlineManager) {
                 return mainData.ShowTextPreview;
             }
-            return getConfig(targetWin).ShowTextPreview;
+            return configFor(targetWin).ShowTextPreview;
         };
 
         if (isIntegrated && !isInlineManager && !isSearchManager) {
@@ -64,7 +81,7 @@ namespace PoggetCore {
                 }
             }
 
-            std::stable_sort(icons.begin(), icons.end(), [&originOrder, containerWin, &getConfig,
+            std::stable_sort(icons.begin(), icons.end(), [&originOrder, containerWin, &configFor,
                 &mainData, isIntegrated, isSearchManager](const CoreIconLayoutData& a, const CoreIconLayoutData& b) {
                 void* aWin = a.originWindow ? a.originWindow : containerWin;
                 void* bWin = b.originWindow ? b.originWindow : containerWin;
@@ -77,7 +94,11 @@ namespace PoggetCore {
 
                 int mode = (isIntegrated && !isSearchManager)
                     ? mainData.SortMode
-                    : getConfig(aWin).SortMode;
+                    : configFor(aWin).SortMode;
+
+                if (a.dateGroupKey >= 0 && b.dateGroupKey >= 0 &&
+                    (a.dateGroupKey == 0) != (b.dateGroupKey == 0))
+                    return a.dateGroupKey != 0;
 
                 if (mode == 1) return a.cachedName < b.cachedName;
                 if (mode == 2) return a.cachedName > b.cachedName;
@@ -134,10 +155,25 @@ namespace PoggetCore {
             actualStartX = (spacingMode == 0) ? 16 : ((spacingMode == 1) ? 24 : 32);
         }
         int availableWidth = (std::max)(0, containerWidth - 2 * actualStartX);
+        const bool hasDateGroups = std::any_of(icons.begin(), icons.end(),
+            [](const auto& icon) { return icon.dateGroupKey >= 0; });
         if (pagedLayout && !horizontalPages) {
             availableWidth = (std::max)(0, availableWidth - 18);
         }
         bool isList = mainData.IsListView;
+        // File paths and preview settings stay fixed during this pass. Reuse
+        // the classification across wrapping, sizing and interaction clipping.
+        std::vector<unsigned char> textWidgets(isList ? 0 : icons.size(), 2);
+        auto isTextWidget = [&](size_t index) {
+            if (isList) return false;
+            auto& cached = textWidgets[index];
+            if (cached == 2) {
+                void* owner = icons[index].originWindow ? icons[index].originWindow : containerWin;
+                cached = showTextPreviewFor(owner) &&
+                    (MatchWildcard(L"*.txt", icons[index].path) || MatchWildcard(L"*.md", icons[index].path));
+            }
+            return cached != 0;
+        };
 
         int gapX = gap + (spacingMode == 1 ? 16 : (spacingMode == 2 ? 36 : 0));
         if (mainData.textSize > 12.0f && mainData.textSize < 100.0f) {
@@ -250,11 +286,23 @@ namespace PoggetCore {
         };
         std::vector<Row> layoutRows;
         std::vector<size_t> iconToRowMap(icons.size(), static_cast<size_t>(-1));
+        std::map<std::pair<void*, int>, std::size_t> dateCounts;
+        std::set<void*> dateOwners;
+        for (const auto& icon : icons) {
+            if (icon.isVisible && icon.dateGroupKey >= 0) {
+                void* owner = icon.originWindow ? icon.originWindow : containerWin;
+                ++dateCounts[{ owner, icon.dateGroupKey }];
+                dateOwners.insert(owner);
+            }
+        }
 
         if (mainData.IconSpacingType == 1 && !isList) {
             void* tempLastOrigin = nullptr;
+            int tempLastDate = -1;
             std::wstring activeSectionTitle = L"";
             Row currentTempRow;
+            int currentSpan = 0;
+            int currentMinimumWidth = 0;
             float hoverExpandX = (spacingMode == 1) ? 8.0f : ((spacingMode == 2) ? 18.0f : 0.0f);
             int E = 5 + static_cast<int>(hoverExpandX);
 
@@ -262,17 +310,20 @@ namespace PoggetCore {
                 if (!icons[i].isVisible) continue;
                 void* targetWin = icons[i].originWindow ? icons[i].originWindow : containerWin;
                 
-                CoreContainerConfig targetData = getConfig(targetWin);
+                const auto& targetData = configFor(targetWin);
 
                 bool sectionChanged = (targetWin != tempLastOrigin || (isSearchManager && mainData.IsInInlineFolderView && !icons[i].sectionTitle.empty()));
-                if (sectionChanged) {
+                if (sectionChanged || icons[i].dateGroupKey != tempLastDate) {
                     if (!currentTempRow.iconIndices.empty()) {
                         currentTempRow.isFull = false;
                         layoutRows.push_back(currentTempRow);
                         currentTempRow.iconIndices.clear();
                         currentTempRow.isFull = false;
                     }
+                    currentSpan = 0;
+                    currentMinimumWidth = 0;
                     tempLastOrigin = targetWin;
+                    tempLastDate = icons[i].dateGroupKey;
                     activeSectionTitle = icons[i].sectionTitle.empty() ? targetData.title : icons[i].sectionTitle;
                 } else if (!icons[i].sectionTitle.empty()) {
                     activeSectionTitle = icons[i].sectionTitle;
@@ -281,7 +332,7 @@ namespace PoggetCore {
                 bool sectionCollapsed = false;
                 if (isSearchManager) sectionCollapsed = isSectionCollapsedInSearch(targetWin, activeSectionTitle);
                 else sectionCollapsed = (isIntegrated && !isInlineManager) ? targetData.IsSectionCollapsed : false;
-                if (sectionCollapsed) {
+                if (sectionCollapsed || icons[i].dateGroupCollapsed) {
                     icons[i].isCollapsed = true;
                     continue;
                 }
@@ -289,24 +340,15 @@ namespace PoggetCore {
                 currentTempRow.targetWin = targetWin;
                 currentTempRow.sectionTitle = activeSectionTitle;
 
-                std::vector<size_t> testIndices = currentTempRow.iconIndices;
-                testIndices.push_back(i);
-                int testNumItems = static_cast<int>(testIndices.size());
-                int testSpan = 0;
-                int minRequiredWidth = 0;
-                for (size_t idx : testIndices) {
-                    void* tWin = icons[idx].originWindow ? icons[idx].originWindow : containerWin;
-                    bool isTxt = (showTextPreviewFor(tWin) && (MatchWildcard(L"*.txt", icons[idx].path) || MatchWildcard(L"*.md", icons[idx].path)));
-                    if (isTxt) {
-                        testSpan += getItemSpan(true);
-                        int w_base = layoutTextWidgetWidth;
-                        int maxShrink = w_base / 6;
-                        minRequiredWidth += (w_base - maxShrink);
-                    } else {
-                        testSpan += 1;
-                        minRequiredWidth += iconSize;
-                    }
-                }
+                // Extend the current row's totals. The previous implementation
+                // copied and rescanned the complete row for each candidate.
+                const bool isTxt = isTextWidget(i);
+                const int itemSpan = getItemSpan(isTxt);
+                const int itemMinimumWidth = isTxt
+                    ? layoutTextWidgetWidth - layoutTextWidgetWidth / 6 : iconSize;
+                int testNumItems = static_cast<int>(currentTempRow.iconIndices.size()) + 1;
+                int testSpan = currentSpan + itemSpan;
+                int minRequiredWidth = currentMinimumWidth + itemMinimumWidth;
                 int min_padding = 10;
                 int min_gap = 16;
                 if (spacingMode == 0) { min_padding = 4; min_gap = 8; }
@@ -324,8 +366,12 @@ namespace PoggetCore {
                     layoutRows.push_back(currentTempRow);
                     currentTempRow.iconIndices.clear();
                     currentTempRow.isFull = false;
+                    currentSpan = 0;
+                    currentMinimumWidth = 0;
                 }
                 currentTempRow.iconIndices.push_back(i);
+                currentSpan += itemSpan;
+                currentMinimumWidth += itemMinimumWidth;
                 iconToRowMap[i] = layoutRows.size();
             }
             if (!currentTempRow.iconIndices.empty()) {
@@ -335,6 +381,7 @@ namespace PoggetCore {
         } else {
             int tempCursorX = 0;
             void* tempLastOrigin = nullptr;
+            int tempLastDate = -1;
             std::wstring activeSectionTitle = L"";
             Row currentTempRow;
 
@@ -342,16 +389,17 @@ namespace PoggetCore {
                 if (!icons[i].isVisible) continue;
                 void* targetWin = icons[i].originWindow ? icons[i].originWindow : containerWin;
 
-                CoreContainerConfig targetData = getConfig(targetWin);
+                const auto& targetData = configFor(targetWin);
 
                 bool sectionChanged = (targetWin != tempLastOrigin || (isSearchManager && mainData.IsInInlineFolderView && !icons[i].sectionTitle.empty()));
-                if (sectionChanged) {
+                if (sectionChanged || icons[i].dateGroupKey != tempLastDate) {
                     if (!currentTempRow.iconIndices.empty()) {
                         layoutRows.push_back(currentTempRow);
                         currentTempRow.iconIndices.clear();
                     }
                     tempCursorX = 0;
                     tempLastOrigin = targetWin;
+                    tempLastDate = icons[i].dateGroupKey;
                     activeSectionTitle = icons[i].sectionTitle.empty() ? targetData.title : icons[i].sectionTitle;
                 } else if (!icons[i].sectionTitle.empty()) {
                     activeSectionTitle = icons[i].sectionTitle;
@@ -360,12 +408,12 @@ namespace PoggetCore {
                 bool sectionCollapsed = false;
                 if (isSearchManager) sectionCollapsed = isSectionCollapsedInSearch(targetWin, activeSectionTitle);
                 else sectionCollapsed = (isIntegrated && !isInlineManager) ? targetData.IsSectionCollapsed : false;
-                if (sectionCollapsed) {
+                if (sectionCollapsed || icons[i].dateGroupCollapsed) {
                     icons[i].isCollapsed = true;
                     continue;
                 }
 
-                bool isTxt = (!isList && showTextPreviewFor(targetWin) && (MatchWildcard(L"*.txt", icons[i].path) || MatchWildcard(L"*.md", icons[i].path)));
+                bool isTxt = isTextWidget(i);
                 int itemSpan = getItemSpan(isTxt);
                 if (tempCursorX + itemSpan > iconsPerRow && tempCursorX > 0) {
                     if (!currentTempRow.iconIndices.empty()) {
@@ -394,8 +442,11 @@ namespace PoggetCore {
 
         auto getAdjustedStep = [&](void* targetWin) -> int {
             if (targetWin == nullptr) targetWin = containerWin;
-            CoreContainerConfig targetData = getConfig(targetWin);
+            const auto& targetData = configFor(targetWin);
             float tSize = targetData.textSize;
+            const bool dateOwner = dateOwners.count(targetWin) != 0;
+            if (dateOwner && mainData.IsIntegrated && !isSearchManager && !isInlineManager)
+                tSize = mainData.textSize;
             int currentStep = isList ? listStepY : (iconSize + gapY);
             if (tSize > 12.0f && tSize < 100.0f) {
                 float scaleDiff = (tSize - 12.0f);
@@ -403,13 +454,14 @@ namespace PoggetCore {
                     currentStep += static_cast<int>(std::round(scaleDiff * 3.0f));
                 } else {
                     // 与 VinaIcon 的实际文本预览增高保持一致，防止下一行侵入组件。
-                    currentStep += static_cast<int>(std::round(scaleDiff * 6.4f));
+                    currentStep += static_cast<int>(std::round(scaleDiff * (dateOwner ? 8.0f : 6.4f)));
                 }
             }
             return currentStep;
         };
 
         void* lastOrigin = nullptr;
+        int lastDate = -1;
         std::wstring currentSectionTitle = L"";
 
         float rowGapX = static_cast<float>(gapX);
@@ -429,9 +481,10 @@ namespace PoggetCore {
             }
 
             void* targetWin = icons[i].originWindow ? icons[i].originWindow : containerWin;
-            CoreContainerConfig targetData = getConfig(targetWin);
+            const auto& targetData = configFor(targetWin);
 
             if (targetWin != lastOrigin || (isSearchManager && mainData.IsInInlineFolderView && !icons[i].sectionTitle.empty())) {
+                lastDate = -1;
                 if (cursorX > 0) {
                     cursorX = 0;
                     cursorYBase += getAdjustedStep(lastOrigin ? lastOrigin : containerWin);
@@ -452,14 +505,41 @@ namespace PoggetCore {
                 lastOrigin = targetWin;
             }
 
-            if (icons[i].isCollapsed) {
+            const bool ownerCollapsed = isSearchManager
+                ? isSectionCollapsedInSearch(targetWin, currentSectionTitle)
+                : (isIntegrated && !isInlineManager && targetData.IsSectionCollapsed);
+            if (ownerCollapsed) {
                 icons[i].targetX = -100.0f;
                 icons[i].targetY = -100.0f;
                 continue;
             }
 
             icons[i].isCollapsed = false;
-            bool isTxt = (!isList && showTextPreviewFor(targetWin) && (MatchWildcard(L"*.txt", icons[i].path) || MatchWildcard(L"*.md", icons[i].path)));
+            if (icons[i].dateGroupKey >= 0 && icons[i].dateGroupKey != lastDate) {
+                if (cursorX > 0) {
+                    cursorX = 0;
+                    cursorYBase += getAdjustedStep(targetWin);
+                }
+                CoreDateHeaderLayoutData header;
+                header.originWindow = targetWin;
+                header.dayKey = icons[i].dateGroupKey;
+                header.itemCount = dateCounts[{ targetWin, header.dayKey }];
+                header.firstIconToken = icons[i].stableToken;
+                header.isCollapsed = icons[i].dateGroupCollapsed;
+                header.x1 = actualStartX + centeredOffsetX;
+                header.x2 = containerWidth - (actualStartX + centeredOffsetX);
+                header.y1 = cursorYBase;
+                header.y2 = cursorYBase + dateHeaderHeight;
+                dateHeaders.push_back(header);
+                cursorYBase += dateHeaderStep;
+            }
+            lastDate = icons[i].dateGroupKey;
+            if (icons[i].dateGroupCollapsed) {
+                icons[i].isCollapsed = true;
+                icons[i].targetX = icons[i].targetY = -100.0f;
+                continue;
+            }
+            bool isTxt = isTextWidget(i);
             int itemSpan = getItemSpan(isTxt);
 
             if (mainData.IconSpacingType == 1 && !isList) {
@@ -478,11 +558,11 @@ namespace PoggetCore {
             }
 
             if (cursorX == 0) {
-                Row row;
+                const Row* row = nullptr;
                 int numItems = 0;
                 if (iconToRowMap[i] != static_cast<size_t>(-1)) {
-                    row = layoutRows[iconToRowMap[i]];
-                    numItems = static_cast<int>(row.iconIndices.size());
+                    row = &layoutRows[iconToRowMap[i]];
+                    numItems = static_cast<int>(row->iconIndices.size());
                 }
 
                 rowGapX = static_cast<float>(gapX);
@@ -490,18 +570,16 @@ namespace PoggetCore {
 
                 if (mainData.IconSpacingType == 1 && !isList && numItems > 0) {
                     int totalSpan = 0;
-                    for (size_t idx : row.iconIndices) {
-                        void* tWin = icons[idx].originWindow ? icons[idx].originWindow : containerWin;
-                        bool isTxt = (!isList && showTextPreviewFor(tWin) && (MatchWildcard(L"*.txt", icons[idx].path) || MatchWildcard(L"*.md", icons[idx].path)));
+                    for (size_t idx : row->iconIndices) {
+                        bool isTxt = isTextWidget(idx);
                         totalSpan += getItemSpan(isTxt);
                     }
-                    bool isRowFull = row.isFull || (totalSpan >= iconsPerRow);
+                    bool isRowFull = row->isFull || (totalSpan >= iconsPerRow);
 
                     int totalUnshrunkWidth = 0;
                     int numWidgets = 0;
-                    for (size_t idx : row.iconIndices) {
-                        void* tWin = icons[idx].originWindow ? icons[idx].originWindow : containerWin;
-                        bool isTxt = (!isList && showTextPreviewFor(tWin) && (MatchWildcard(L"*.txt", icons[idx].path) || MatchWildcard(L"*.md", icons[idx].path)));
+                    for (size_t idx : row->iconIndices) {
+                        bool isTxt = isTextWidget(idx);
                         if (isTxt) {
                             numWidgets++;
                             totalUnshrunkWidth += layoutTextWidgetWidth;
@@ -571,19 +649,16 @@ namespace PoggetCore {
                             if (rowCenteredOffsetX < 0.0f) rowCenteredOffsetX = 0.0f;
                         }
 
-                        for (size_t idx : row.iconIndices) {
-                            void* tWin = icons[idx].originWindow ? icons[idx].originWindow : containerWin;
-                            bool isTxt = (!isList && showTextPreviewFor(tWin) && (MatchWildcard(L"*.txt", icons[idx].path) || MatchWildcard(L"*.md", icons[idx].path)));
+                        for (size_t idx : row->iconIndices) {
+                            bool isTxt = isTextWidget(idx);
                             if (isTxt) icons[idx].customWidth = static_cast<float>(layoutTextWidgetWidth + stretchPerWidget);
                             else icons[idx].customWidth = -1.0f;
                         }
                     } else {
                         rowGapX = standardRowGapX;
                         rowCenteredOffsetX = standardRowCenteredOffsetX;
-                        for (size_t idx : row.iconIndices) {
-                            void* tWin = icons[idx].originWindow ? icons[idx].originWindow : containerWin;
-                            bool isTxt = !isList && showTextPreviewFor(tWin) &&
-                                (MatchWildcard(L"*.txt", icons[idx].path) || MatchWildcard(L"*.md", icons[idx].path));
+                        for (size_t idx : row->iconIndices) {
+                            bool isTxt = isTextWidget(idx);
                             icons[idx].customWidth = isTxt ? static_cast<float>(layoutTextWidgetWidth) : -1.0f;
                         }
                     }
@@ -676,7 +751,7 @@ namespace PoggetCore {
 				header.y2 = insertionY + 43;
 				header.x2 = containerWidth - (actualStartX + centeredOffsetX);
 				header.title = section.title.empty()
-					? getConfig(section.originWindow).title : section.title;
+					? configFor(section.originWindow).title : section.title;
 				orderedHeaders.push_back(header);
 				++emptySectionsBefore;
 			}
@@ -688,6 +763,13 @@ namespace PoggetCore {
 					icon.targetY += static_cast<float>(offsetIt->second);
 				}
 			}
+            for (auto& header : dateHeaders) {
+                const auto offset = originOffsets.find(header.originWindow);
+                if (offset != originOffsets.end()) {
+                    header.y1 += offset->second;
+                    header.y2 += offset->second;
+                }
+            }
 			for (const auto& remaining : headersByOrigin) {
 				CoreSectionHeaderLayoutData header = remaining.second;
 				header.y1 += emptySectionsBefore * 58;
@@ -720,7 +802,156 @@ namespace PoggetCore {
             }
 
             std::vector<float> pageOrigins;
-            if (mainData.IsIntegrated) {
+            if (!dateHeaders.empty()) {
+                // Pack annotations and icon rows together. A page starts with the
+                // owning section (when merged), then a date, then its first row.
+                // Never feed dates into the owner-keyed section pagination path.
+                const auto sourceSections = outHeaders;
+                const auto sourceDates = dateHeaders;
+                outHeaders.clear();
+                dateHeaders.clear();
+                std::map<std::pair<void*, int>, CoreDateHeaderLayoutData> datesByKey;
+                for (const auto& header : sourceDates)
+                    datesByKey[{ header.originWindow, header.dayKey }] = header;
+                struct PageRow {
+                    int y = 0;
+                    void* owner = nullptr;
+                    int day = -1;
+                    bool captionOnly = false;
+                };
+                struct PageGroup {
+                    CoreSectionHeaderLayoutData section;
+                    bool hasSection = false;
+                    std::vector<PageRow> rows;
+                };
+                std::vector<PageGroup> groups;
+                if (mainData.IsIntegrated) {
+                    for (const auto& section : sourceSections) {
+                        PageGroup group;
+                        group.section = section;
+                        group.hasSection = true;
+                        for (const auto& row : rows) {
+                            const auto& icon = icons[row.second.front()];
+                            if ((icon.originWindow ? icon.originWindow : containerWin) == section.originWindow)
+                                group.rows.push_back({ row.first, section.originWindow, icon.dateGroupKey, false });
+                        }
+                        for (const auto& date : sourceDates)
+                            if (date.isCollapsed && date.originWindow == section.originWindow)
+                                group.rows.push_back({ date.y1, date.originWindow, date.dayKey, true });
+                        std::sort(group.rows.begin(), group.rows.end(), [](const auto& a, const auto& b) { return a.y < b.y; });
+                        groups.push_back(std::move(group));
+                    }
+                }
+                else {
+                    PageGroup group;
+                    for (const auto& row : rows) {
+                        const auto& icon = icons[row.second.front()];
+                        group.rows.push_back({ row.first, icon.originWindow ? icon.originWindow : containerWin, icon.dateGroupKey, false });
+                    }
+                    for (const auto& date : sourceDates)
+                        if (date.isCollapsed) group.rows.push_back({ date.y1, date.originWindow, date.dayKey, true });
+                    std::sort(group.rows.begin(), group.rows.end(), [](const auto& a, const auto& b) { return a.y < b.y; });
+                    groups.push_back(std::move(group));
+                }
+                int page = 0, pageRows = 0;
+                int pageY = startY;
+                bool pageHasContent = false;
+                pageOrigins.push_back(static_cast<float>(startY));
+                auto newPage = [&]() {
+                    ++page;
+                    pageOrigins.push_back(static_cast<float>(startY));
+                    pageRows = 0;
+                    pageY = startY;
+                    pageHasContent = false;
+                };
+                for (const auto& group : groups) {
+                    int sectionPage = -1, sectionContinuation = 0, activeDay = -1;
+                    void* activeDateOwner = nullptr;
+                    int groupHeight = group.hasSection ? 58 : 0;
+                    int groupRows = 0;
+                    for (const auto& row : group.rows) {
+                        void* owner = row.owner;
+                        if (row.day >= 0 && (activeDay != row.day || activeDateOwner != owner))
+                            groupHeight += dateHeaderStep;
+                        if (!row.captionOnly) {
+                            groupHeight += (std::max)(1, getAdjustedStep(owner));
+                            ++groupRows;
+                        }
+                        activeDay = row.day;
+                        activeDateOwner = owner;
+                    }
+                    if (pageHasContent && group.hasSection &&
+                        (groupHeight > availablePageHeight - (pageY - startY) ||
+                            pageRows + groupRows > rowsPerPage)) newPage();
+                    activeDay = -1;
+                    activeDateOwner = nullptr;
+                    if (group.rows.empty() && group.hasSection) {
+                        if (pageHasContent && pageY - startY + 58 > availablePageHeight) newPage();
+                        auto header = group.section;
+                        header.y1 = pageY;
+                        header.y2 = pageY + 43;
+                        header.pageIndex = page;
+                        outHeaders.push_back(header);
+                        pageY += 58;
+                        pageHasContent = true;
+                    }
+                    for (const auto& row : group.rows) {
+                        void* owner = row.owner;
+                        const int step = row.captionOnly ? 0 : (std::max)(1, getAdjustedStep(owner));
+                        bool needSection = group.hasSection && sectionPage != page;
+                        bool needDate = row.day >= 0 &&
+                            (activeDay != row.day || activeDateOwner != owner || needSection);
+                        int needed = step + (needSection ? 58 : 0) + (needDate ? dateHeaderStep : 0);
+                        if (pageHasContent && ((!row.captionOnly && pageRows >= rowsPerPage) ||
+                            pageY - startY + needed > availablePageHeight)) {
+                            newPage();
+                            needSection = group.hasSection;
+                            needDate = row.day >= 0;
+                        }
+                        if (needSection) {
+                            auto header = group.section;
+                            header.y1 = pageY;
+                            header.y2 = pageY + 43;
+                            header.pageIndex = page;
+                            header.isContinuation = sectionPage >= 0;
+                            header.continuationIndex = sectionContinuation++;
+                            outHeaders.push_back(header);
+                            sectionPage = page;
+                            pageY += 58;
+                        }
+                        if (needDate) {
+                            auto header = datesByKey.at({ owner, row.day });
+                            header.y1 = pageY;
+                            header.y2 = pageY + dateHeaderHeight;
+                            header.pageIndex = page;
+                            if (!row.captionOnly) header.firstIconToken = icons[rows.at(row.y).front()].stableToken;
+                            header.isContinuation = activeDay == row.day && activeDateOwner == owner;
+                            dateHeaders.push_back(header);
+                            pageY += dateHeaderStep;
+                        }
+                        if (!row.captionOnly) {
+                            for (size_t index : rows.at(row.y)) {
+                                icons[index].targetY = static_cast<float>(pageY);
+                                icons[index].pageIndex = page;
+                            }
+                            ++pageRows;
+                        }
+                        pageY += step;
+                        pageHasContent = true;
+                        activeDay = row.day;
+                        activeDateOwner = owner;
+                    }
+                }
+                std::map<void*, int> sectionPageCounts;
+                for (const auto& header : outHeaders)
+                    sectionPageCounts[header.originWindow] = (std::max)(
+                        sectionPageCounts[header.originWindow], header.continuationIndex + 1);
+                for (auto& header : outHeaders) {
+                    header.sectionPageIndex = header.continuationIndex + 1;
+                    header.sectionPageCount = sectionPageCounts[header.originWindow];
+                }
+            }
+            else if (mainData.IsIntegrated) {
                 std::map<void*, std::vector<int>> sectionRowYs;
                 for (const auto& rowEntry : rows) {
                     if (rowEntry.second.empty()) continue;
@@ -880,8 +1111,17 @@ namespace PoggetCore {
                 mainData.PagedLayoutCurrentPage, 0, pageCount - 1);
             if (layoutAnchor && layoutAnchor->originWindow) {
                 int resolvedPage = -1;
+                if (layoutAnchor->dateGroupKey >= 0) {
+                    for (const auto& header : dateHeaders) {
+                        if (header.originWindow == layoutAnchor->originWindow &&
+                            header.dayKey == layoutAnchor->dateGroupKey) {
+                            resolvedPage = header.pageIndex;
+                            break;
+                        }
+                    }
+                }
                 auto resolveExactIcon = [&]() {
-                    if (!layoutAnchor->iconToken && layoutAnchor->iconId < 0) return;
+                    if (resolvedPage >= 0 || (!layoutAnchor->iconToken && layoutAnchor->iconId < 0)) return;
                     for (const auto& icon : icons) {
                         if (!icon.isVisible || icon.isCollapsed ||
                             icon.originWindow != layoutAnchor->originWindow) continue;
@@ -988,6 +1228,22 @@ namespace PoggetCore {
                 }
             }
 
+            for (auto& header : dateHeaders) {
+                const int pageIndex = std::clamp(header.pageIndex, 0, pageCount - 1);
+                const int pageDelta = pageIndex - currentPage;
+                const int originY = static_cast<int>(std::lround(pageOrigins[static_cast<size_t>(pageIndex)]));
+                header.y1 += startY - originY;
+                header.y2 += startY - originY;
+                if (horizontalPages) {
+                    header.x1 += pageDelta * containerWidth;
+                    header.x2 += pageDelta * containerWidth;
+                }
+                else {
+                    header.y1 += pageDelta * (std::max)(1, containerHeight);
+                    header.y2 += pageDelta * (std::max)(1, containerHeight);
+                }
+            }
+
             layoutResult.isPaged = true;
             layoutResult.pageCount = pageCount;
             layoutResult.currentPage = currentPage;
@@ -1000,6 +1256,7 @@ namespace PoggetCore {
         }
 
         if (outResult) *outResult = layoutResult;
+        if (outDateHeaders) *outDateHeaders = std::move(dateHeaders);
 
         // Split interaction cells at adjacent item/row midpoints. Keep 4px
         // horizontally and 2px vertically without changing rendered positions.
@@ -1012,20 +1269,19 @@ namespace PoggetCore {
         std::map<int, InteractionRow> interactionRows;
         auto getItemWidth = [&](size_t index) {
             if (icons[index].customWidth > 0.0f) return icons[index].customWidth;
-            void* targetWin = icons[index].originWindow ? icons[index].originWindow : containerWin;
-            bool isTxt = !isList && showTextPreviewFor(targetWin) &&
-                (MatchWildcard(L"*.txt", icons[index].path) || MatchWildcard(L"*.md", icons[index].path));
+            bool isTxt = isTextWidget(index);
             return static_cast<float>(isTxt ? textWidgetWidth : iconSize);
         };
         auto getItemHeight = [&](size_t index) {
             if (isList) return iconSize / 2.0f + 6.0f;
             void* targetWin = icons[index].originWindow ? icons[index].originWindow : containerWin;
-            const bool isTxt = showTextPreviewFor(targetWin) &&
-                (MatchWildcard(L"*.txt", icons[index].path) || MatchWildcard(L"*.md", icons[index].path));
+            const bool isTxt = isTextWidget(index);
             float height = static_cast<float>(iconSize);
-            const float textSize = getConfig(targetWin).textSize;
+            const bool dateOwner = dateOwners.count(targetWin) != 0;
+            const float textSize = dateOwner && mainData.IsIntegrated && !isSearchManager && !isInlineManager
+                ? mainData.textSize : configFor(targetWin).textSize;
             if (isTxt && textSize > 12.0f && textSize < 100.0f) {
-                height += (textSize - 12.0f) * 6.4f;
+                height += (textSize - 12.0f) * (dateOwner ? 8.0f : 6.4f);
             }
             return height;
         };
@@ -1050,7 +1306,7 @@ namespace PoggetCore {
             icon.interactionClipLeftOffset = 1.0f - icon.targetX;
             icon.interactionClipTopOffset = -100000.0f;
             icon.interactionClipRightOffset =
-                (std::max)(1.0f, static_cast<float>(containerWidth) - 1.0f) - icon.targetX;
+                (std::max)(1.0f, static_cast<float>(containerWidth) - (hasDateGroups ? 16.0f : 1.0f)) - icon.targetX;
             icon.interactionClipBottomOffset = 100000.0f;
             icon.hasInteractionClip = true;
         }

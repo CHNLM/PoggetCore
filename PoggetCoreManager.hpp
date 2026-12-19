@@ -7,6 +7,7 @@
 #include <map>
 #include <algorithm>
 #include <filesystem>
+#include <cwctype>
 #include "PoggetMeta/PoggetMeta.hpp"
 #include "PoggetMeta/PoggetMetaManager.hpp"
 #include "PoggetContainerManager.hpp"
@@ -50,6 +51,8 @@ namespace PoggetCore {
         uint64_t cachedSize = 0;
         std::wstring cachedExtension;
         std::wstring sectionTitle;
+        int dateGroupKey = -1;
+        bool dateGroupCollapsed = false;
         void* originWindow = nullptr;
         void* originalIconPtr = nullptr; // back reference to IconData
 
@@ -94,6 +97,19 @@ namespace PoggetCore {
         std::wstring sectionTitle;
         int continuationIndex = 0;
         bool preferHeader = false;
+        int dateGroupKey = -1; // Date navigation is independent of owner headers.
+    };
+
+    // Clipboard date groups annotate content; they never own container actions.
+    struct CoreDateHeaderLayoutData {
+        void* originWindow = nullptr;
+        int dayKey = 0;
+        std::size_t itemCount = 0;
+        const void* firstIconToken = nullptr;
+        int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+        int pageIndex = 0;
+        bool isContinuation = false;
+        bool isCollapsed = false;
     };
 
     struct CoreLayoutResult {
@@ -118,19 +134,18 @@ namespace PoggetCore {
         static PoggetStorageProvider& Storage() { return PoggetStorageProvider::GetInstance(); }
 
         static bool MatchWildcard(const std::wstring& pattern, const std::wstring& text) {
-            std::wstring p = pattern, t = text;
-            std::transform(p.begin(), p.end(), p.begin(), ::towlower);
-            std::transform(t.begin(), t.end(), t.begin(), ::towlower);
-
-            size_t n = t.size(), m = p.size();
+            // Compare folded characters in place instead of allocating and
+            // lowercasing two complete strings for every icon/path match.
+            size_t n = text.size(), m = pattern.size();
             size_t i = 0, j = 0;
             size_t startIndex = static_cast<size_t>(-1);
             size_t match = 0;
 
             while (i < n) {
-                if (j < m && (p[j] == L'?' || p[j] == t[i])) {
+                if (j < m && (pattern[j] == L'?' ||
+                    ::towlower(pattern[j]) == ::towlower(text[i]))) {
                     i++; j++;
-                } else if (j < m && p[j] == L'*') {
+                } else if (j < m && pattern[j] == L'*') {
                     startIndex = j++;
                     match = i;
                 } else if (startIndex != static_cast<size_t>(-1)) {
@@ -140,7 +155,7 @@ namespace PoggetCore {
                     return false;
                 }
             }
-            while (j < m && p[j] == L'*') j++;
+            while (j < m && pattern[j] == L'*') j++;
             return j == m;
         }
 
@@ -160,7 +175,8 @@ namespace PoggetCore {
             const std::function<bool(void*, const std::wstring&)>& isSectionCollapsedInSearch,
             const std::vector<CoreSectionLayoutInput>* sectionInputs = nullptr,
             const CoreLayoutAnchor* layoutAnchor = nullptr,
-            CoreLayoutResult* outResult = nullptr
+            CoreLayoutResult* outResult = nullptr,
+            std::vector<CoreDateHeaderLayoutData>* outDateHeaders = nullptr
         );
 
         static void CalculatePositionsCore(

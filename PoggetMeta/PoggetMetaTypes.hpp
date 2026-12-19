@@ -73,6 +73,10 @@ namespace PoggetMeta {
         // block this worker until the modal retry/cancel decision is complete.
         // PoggetMeta itself never creates or references GUI objects.
         std::function<bool(const std::wstring&, const std::error_code&)> requestRetry = nullptr;
+        // Optional adapter preflight, executed on the worker immediately before
+        // each attempt. An empty message permits execution; a message rejects it.
+        // Adapters can validate captured file identities and revoked access here.
+        std::function<std::wstring()> validateBeforeExecute = nullptr;
         std::wstring failureReason;
         std::error_code failureError;
         // MoveByCopy reports a successful copy even when the final source
@@ -83,6 +87,9 @@ namespace PoggetMeta {
         std::function<void()> onSuccess = nullptr;
         std::function<void()> onError = nullptr;
         std::function<void()> onSourceRetained = nullptr;
+        // Receives the authoritative task outcome, including failure details.
+        // Runs through the same UI dispatcher as the existing completion hooks.
+        std::function<void(const AsyncFileTask&, bool)> onCompleted = nullptr;
     };
 
 }

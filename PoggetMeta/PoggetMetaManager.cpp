@@ -304,6 +304,8 @@ namespace PoggetMeta {
                         task.failureReason = L"operation was cancelled";
                     }
                     else {
+                        if (task.validateBeforeExecute)
+                            task.failureReason = task.validateBeforeExecute();
                         const bool isDestructive = IsDestructiveOperation(task.opType);
                         if (isDestructive) {
                             const auto validation =
@@ -419,6 +421,7 @@ namespace PoggetMeta {
 
             if (success) {
                 auto successCallback = [taskListener, task]() {
+                        if (task.onCompleted) task.onCompleted(task, true);
                         if (task.sourceDeleted == false && task.onSourceRetained)
                             task.onSourceRetained();
                         if (task.onSuccess) task.onSuccess();
@@ -434,6 +437,7 @@ namespace PoggetMeta {
                 }
             } else {
                 auto errorCallback = [taskListener, task]() {
+                    if (task.onCompleted) task.onCompleted(task, false);
                     if (task.onError) task.onError();
                     if (task.notifyListener && taskListener) {
                         taskListener->OnFilePasteError(task);

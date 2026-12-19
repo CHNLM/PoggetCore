@@ -212,7 +212,8 @@ namespace PoggetCore::Storage {
 
         FlowStorageResult UpdateDefinitionManaged(const std::filesystem::path& installedPath,
             std::int64_t expectedRevision, std::optional<FlowNode> trigger,
-            std::vector<FlowNode> actions, FlowDocument* savedDocument = nullptr) const {
+            std::vector<FlowNode> actions, FlowDocument* savedDocument = nullptr,
+            std::optional<bool> enabled = std::nullopt) const {
             std::filesystem::path relativePath;
             auto validated = ValidateManagedPath(installedPath, relativePath);
             if (!validated) return validated;
@@ -229,10 +230,40 @@ namespace PoggetCore::Storage {
 
             document.trigger = std::move(trigger);
             document.actions = std::move(actions);
+            if (enabled) document.enabled = *enabled;
             auto advanced = AdvanceRevision(document);
             if (!advanced) return advanced;
             auto saved = storage.Save(document);
             if (saved && savedDocument) *savedDocument = document;
+            return saved;
+        }
+
+        // Compare the entire inspected definition, including extension data. A
+        // revision alone cannot detect an external editor that forgot to bump it.
+        FlowStorageResult ReplaceDocumentManaged(const std::filesystem::path& installedPath,
+            const FlowDocument& expected, FlowDocument replacement,
+            FlowDocument* savedDocument = nullptr) const {
+            std::filesystem::path relativePath;
+            auto validated = ValidateManagedPath(installedPath, relativePath);
+            if (!validated) return validated;
+            FlowStorage storage(limits_.flow);
+            storage.SetBackupPath(BackupPathFor(relativePath));
+            FlowDocument current;
+            auto loaded = storage.Load(installedPath, current);
+            if (!loaded) return loaded;
+            std::string currentJson, expectedJson;
+            auto encoded = SerializeFlowJson(current, currentJson, limits_.flow);
+            if (!encoded) return encoded;
+            encoded = SerializeFlowJson(expected, expectedJson, limits_.flow);
+            if (!encoded) return encoded;
+            if (currentJson != expectedJson || replacement.id != current.id ||
+                replacement.revision != current.revision)
+                return { FlowStorageError::conflict,
+                    "flow changed; read the current definition before saving", "$.revision" };
+            auto advanced = AdvanceRevision(replacement);
+            if (!advanced) return advanced;
+            auto saved = storage.Save(replacement);
+            if (saved && savedDocument) *savedDocument = std::move(replacement);
             return saved;
         }
 

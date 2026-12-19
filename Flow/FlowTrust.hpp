@@ -556,8 +556,12 @@ namespace PoggetCore::Flow {
 
     class FlowTrustStore final {
     public:
+        static inline std::filesystem::path archiveFlowRoot;
+        static inline std::filesystem::path archiveTrustPath;
         explicit FlowTrustStore(std::filesystem::path flowRoot = {})
-            : flowRoot_(std::move(flowRoot)), storePath_(flowRoot_ / L"Flow.vina") {}
+            : flowRoot_(std::move(flowRoot)), storePath_(
+                !archiveTrustPath.empty() && flowRoot_ == archiveFlowRoot ?
+                    archiveTrustPath : flowRoot_ / L"Flow.vina") {}
 
         const std::filesystem::path& Path() const noexcept { return storePath_; }
 

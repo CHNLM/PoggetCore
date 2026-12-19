@@ -14,6 +14,7 @@
 #include <unordered_set>
 #include <vector>
 #include "PoggetLogs.hpp"
+#include "PoggetDesktopShellRefresh.hpp"
 #ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
@@ -119,6 +120,10 @@ namespace PoggetCore::HistoryFileSystem {
         Result result) noexcept {
         PoggetLogger::AuditFileOperation(
             operation, source, destination, result.success, result.error, result.context);
+        if (result.success && (operation == FileOperationType::Move ||
+            operation == FileOperationType::Rename)) {
+            DesktopShellRefresh::NotifyCommittedMove(source, destination, result.sourceRetained);
+        }
         if (operation == FileOperationType::Delete || operation == FileOperationType::Recycle) {
             try {
                 const std::wstring action = operation == FileOperationType::Recycle
@@ -1362,12 +1367,14 @@ namespace PoggetCore::HistoryFileSystem {
         // and content verification has completed.
         const auto removeResult = RemovePathWithRetries(source);
         if (removeResult) {
-            return { true, {}, L"copied shared-profile item and removed source", false, false };
+            return AuditedResult(FileOperationType::Move, source, destination,
+                { true, {}, L"copied shared-profile item and removed source", false, false });
         }
-        return { true, removeResult.error,
+        return AuditedResult(FileOperationType::Move, source, destination,
+            { true, removeResult.error,
             L"shared-profile destination was copied successfully, but the source "
             L"could not be deleted and was retained",
-            true, false };
+            true, false });
     }
 
     inline Result SelectUniqueDestination(

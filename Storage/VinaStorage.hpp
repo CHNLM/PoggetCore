@@ -45,6 +45,7 @@ using VinaStorageValue = std::variant<int, double, bool, std::wstring, std::shar
 
 
 using VinaStorageObjectMap = tsl::ordered_map<std::wstring, VinaStorageValue>;
+using VinaStorageRootMap = tsl::ordered_map<std::wstring, VinaStorageObjectMap>;
 
 struct VinaStorageNestedObject {
     VinaStorageObjectMap data;
@@ -236,7 +237,7 @@ private:
     std::wstring filename_;
     std::wstring backup_path_;
     // 根对象列表也改为有序 Map，以保持多个根对象的顺序
-    tsl::ordered_map<std::wstring, VinaStorageObjectMap> root_objects_;
+    VinaStorageRootMap root_objects_;
     bool loaded_ = false; // Add a flag to track if file is loaded
     bool writable_ = false;
     mutable std::mutex io_mutex_;
@@ -245,6 +246,7 @@ private:
     vui::parser::parser_error parser_error_ = vui::parser::parser_error::none;
     VinaStorageError load_error_ = VinaStorageError::none;
     std::optional<FileStamp> loaded_stamp_;
+    std::optional<std::string> saved_snapshot_;
     std::atomic<std::uint64_t> mutation_generation_{ 0 };
     std::uint64_t saved_generation_ = 0;
     mutable std::atomic_bool mutation_tracking_uncertain_{ false };
@@ -428,7 +430,7 @@ private:
             ? normalized : static_cast<double>(value);
     }
 
-    void populateVinaObject(VinaObject* vina_obj, const VinaStorageObjectMap& data_map) {
+    static void populateVinaObject(VinaObject* vina_obj, const VinaStorageObjectMap& data_map) {
         // 由于 data_map 现在是 tsl::ordered_map，迭代顺序将严格按照文件中的顺序
         for (const auto& item : data_map) {
             const std::wstring& key = item.first;
@@ -439,7 +441,7 @@ private:
                     WStringToUTF8(key));
             }
 
-            std::visit([vina_obj, &key, this](auto&& val) {
+            std::visit([vina_obj, &key](auto&& val) {
                 using T = std::decay_t<decltype(val)>;
                 if constexpr (std::is_same_v<T, int>) {
                     vina_obj->AddData(key, std::to_wstring(val));
@@ -509,6 +511,14 @@ private:
             !file_stream.read(utf8_content.data(), static_cast<std::streamsize>(utf8_content.size()))) {
             return false;
         }
+        return ParseContent(std::move(utf8_content));
+    }
+
+    bool ParseContent(std::string utf8_content) {
+        if (parser_limits_.max_input_bytes && utf8_content.size() > parser_limits_.max_input_bytes) {
+            load_error_ = VinaStorageError::resource_limit;
+            return false;
+        }
         if (utf8_content.size() >= 3 &&
             static_cast<unsigned char>(utf8_content[0]) == 0xEF &&
             static_cast<unsigned char>(utf8_content[1]) == 0xBB &&
@@ -553,6 +563,31 @@ private:
 public:
 
     VinaStorage() : filename_(L""), loaded_(false) {}
+
+    // Parse caller-supplied bytes without opening, recovering or modifying a file.
+    static std::optional<VinaStorageRootMap> ParseSnapshot(std::string content) {
+        VinaStorage parser;
+        if (!parser.ParseContent(std::move(content))) return std::nullopt;
+        return std::move(parser.root_objects_);
+    }
+
+    static std::string EncodeSnapshot(const VinaStorageRootMap& roots) {
+        VinaBuilder builder;
+        for (const auto& [obj_name, obj_data] : roots) {
+            if (!isValidObjectName(obj_name)) {
+                throw std::runtime_error("Storage object name contains unsupported syntax characters: " +
+                    WStringToUTF8(obj_name));
+            }
+            populateVinaObject(builder.AddObject(obj_name), obj_data);
+        }
+        std::string content;
+        if (!TryWStringToUTF8(builder.GetContent(), content)) {
+            throw std::runtime_error("Storage contains text that cannot be encoded as valid UTF-8.");
+        }
+        return content;
+    }
+
+    const VinaStorageRootMap& GetRoots() const noexcept { return root_objects_; }
 
     void SetLimits(vui::parser::parser_limits limits) {
         std::lock_guard<std::mutex> lock(io_mutex_);
@@ -628,6 +663,7 @@ public:
     void Load(const std::wstring& filename) {
         std::lock_guard<std::mutex> io_lock(io_mutex_);
         filename_ = filename;
+        saved_snapshot_.reset();
         loaded_ = false;
         writable_ = false;
         state_error_ = VinaStorageError::none;
@@ -840,7 +876,9 @@ public:
     }
 
     // Save
-    void Save() {
+    void Save() { SaveSnapshot(root_objects_); }
+
+    void SaveSnapshot(const VinaStorageRootMap& snapshot) {
         std::lock_guard<std::mutex> io_lock(io_mutex_);
         if (!loaded_ || !writable_ || filename_.empty()) {
             state_error_ = VinaStorageError::not_loaded;
@@ -851,7 +889,8 @@ public:
             state_error_ = VinaStorageError::conflict;
             throw std::runtime_error("Storage file changed externally; refusing to overwrite it.");
         }
-        if (generation == saved_generation_ &&
+        const bool projected = &snapshot != &root_objects_;
+        if (!projected && !saved_snapshot_ && generation == saved_generation_ &&
             !mutation_tracking_uncertain_.load(std::memory_order_relaxed) &&
             loaded_stamp_.has_value() && loaded_stamp_->exists) {
             state_error_ = VinaStorageError::none;
@@ -870,22 +909,11 @@ public:
             throw std::runtime_error("Storage file changed externally; refusing to overwrite it.");
         }
 
-        VinaBuilder builder;
-
-        // Iteration over root_objects_ is now ordered as well
-        for (const auto& [obj_name, obj_data] : root_objects_) {
-            if (!isValidObjectName(obj_name)) {
-                throw std::runtime_error("Storage object name contains unsupported syntax characters: " +
-                    WStringToUTF8(obj_name));
-            }
-            VinaObject* root_obj = builder.AddObject(obj_name);
-            populateVinaObject(root_obj, obj_data);
-        }
-
-        std::wstring wcontent = builder.GetContent();
-        std::string utf8_content;
-        if (!TryWStringToUTF8(wcontent, utf8_content)) {
-            throw std::runtime_error("Storage contains text that cannot be encoded as valid UTF-8.");
+        std::string utf8_content = EncodeSnapshot(snapshot);
+        if (projected && saved_snapshot_ && *saved_snapshot_ == utf8_content &&
+            loaded_stamp_ && loaded_stamp_->exists) {
+            state_error_ = VinaStorageError::none;
+            return;
         }
 
 #ifdef _WIN32
@@ -1122,6 +1150,8 @@ public:
         }
 #endif
         loaded_stamp_ = getFileStamp(filename_);
+        if (projected) saved_snapshot_ = std::move(utf8_content);
+        else saved_snapshot_.reset();
         saved_generation_ = generation;
         state_error_ = VinaStorageError::none;
         std::wcout << L"VinaStorage saved to '" << filename_ << L"'." << std::endl;
